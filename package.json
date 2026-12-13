@@ -33,6 +33,30 @@
     ],
     "commands": [
       {
+        "command": "glabStack.refresh",
+        "title": "Refresh",
+        "category": "Glab Stack",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "glabStack.create",
+        "title": "Create Stack",
+        "category": "Glab Stack",
+        "icon": "$(add)"
+      },
+      {
+        "command": "glabStack.sync",
+        "title": "Sync Stack",
+        "category": "Glab Stack",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "glabStack.save",
+        "title": "Save Diff",
+        "category": "Glab Stack",
+        "icon": "$(save)"
+      },
+      {
         "command": "glabStack.expandAllDiffs",
         "title": "Expand All Diffs",
         "category": "Glab Stack",
@@ -41,6 +65,26 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "glabStack.refresh",
+          "when": "view == glabStack.stacks",
+          "group": "navigation@1"
+        },
+        {
+          "command": "glabStack.create",
+          "when": "view == glabStack.stacks",
+          "group": "navigation@2"
+        },
+        {
+          "command": "glabStack.sync",
+          "when": "view == glabStack.stacks",
+          "group": "navigation@3"
+        },
+        {
+          "command": "glabStack.save",
+          "when": "view == glabStack.stacks",
+          "group": "navigation@4"
+        },
         {
           "command": "glabStack.expandAllDiffs",
           "when": "view == glabStack.stacks",

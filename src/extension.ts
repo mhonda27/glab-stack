@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { registerCommands } from './commands';
 import { StackRepository } from './stackRepository';
 import { StackTreeProvider } from './stackTreeProvider';
 
@@ -19,6 +20,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
   context.subscriptions.push(view);
 
+  registerCommands(context, repository, provider);
   context.subscriptions.push(
     vscode.commands.registerCommand('glabStack.expandAllDiffs', async () => {
       // Last stack first, so that the view ends up scrolled to the top.
