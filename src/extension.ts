@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
-import { registerCommands } from './commands';
+import { createRunner, registerCommands } from './commands';
+import { DiffDragAndDropController, registerCheckoutOnCheck, registerDiffCommands } from './diffCommands';
 import { StackRepository } from './stackRepository';
 import { StackDecorationProvider, StackTreeProvider } from './stackTreeProvider';
 
@@ -14,13 +15,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   }
 
   const provider = new StackTreeProvider(repository);
+  const run = createRunner(provider);
   const view = vscode.window.createTreeView('glabStack.stacks', {
     treeDataProvider: provider,
     showCollapseAll: true,
+    manageCheckboxStateManually: true,
+    dragAndDropController: new DiffDragAndDropController(repository, run),
   });
   context.subscriptions.push(view);
 
-  registerCommands(context, repository, provider);
+  context.subscriptions.push(vscode.window.registerFileDecorationProvider(new StackDecorationProvider()));
+
+  registerCommands(context, repository, provider, run);
   context.subscriptions.push(
     vscode.commands.registerCommand('glabStack.expandAllDiffs', async () => {
       // Last stack first, so that the view ends up scrolled to the top.
@@ -30,12 +36,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
     }),
   );
+  registerDiffCommands(context, repository, run);
+  registerCheckoutOnCheck(context, view, repository, provider, run);
 
-  context.subscriptions.push(vscode.window.registerFileDecorationProvider(new StackDecorationProvider()));
-
-  // Refresh when glab rewrites its stack metadata or switches the current stack.
+  // Refresh when glab rewrites its stack metadata, switches the current stack, or a branch is checked out.
   const watcher = vscode.workspace.createFileSystemWatcher(
-    new vscode.RelativePattern(vscode.Uri.file(repository.gitDir), '{stacked/**,GLAB_CURRENT_STACK}'),
+    new vscode.RelativePattern(vscode.Uri.file(repository.gitDir), '{stacked/**,GLAB_CURRENT_STACK,HEAD}'),
   );
   watcher.onDidCreate(() => provider.refresh());
   watcher.onDidChange(() => provider.refresh());

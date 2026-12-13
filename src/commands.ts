@@ -4,16 +4,15 @@ import { getOutputChannel, glab } from './glab';
 import { StackRepository } from './stackRepository';
 import { StackItem, StackTreeProvider } from './stackTreeProvider';
 
-/** Registers the commands shown in the "Glab Stack" view title bar. */
-export function registerCommands(
-  context: vscode.ExtensionContext,
-  repository: StackRepository,
-  provider: StackTreeProvider,
-): void {
-  let busy = false;
+export type Runner = (title: string, task: () => Promise<string | void>) => Promise<void>;
 
-  /** Runs one glab operation at a time with a progress notification, then refreshes the tree. */
-  const run = async (title: string, task: () => Promise<string | void>): Promise<void> => {
+/**
+ * Returns a function that runs one operation at a time with a progress notification,
+ * reports its result or error, and then refreshes the tree.
+ */
+export function createRunner(provider: StackTreeProvider): Runner {
+  let busy = false;
+  return async (title, task) => {
     if (busy) {
       vscode.window.showWarningMessage('Glab Stack: another operation is still running.');
       return;
@@ -40,7 +39,15 @@ export function registerCommands(
       provider.refresh();
     }
   };
+}
 
+/** Registers the commands shown in the "Glab Stack" view title bar. */
+export function registerCommands(
+  context: vscode.ExtensionContext,
+  repository: StackRepository,
+  provider: StackTreeProvider,
+  run: Runner,
+): void {
   context.subscriptions.push(
     vscode.commands.registerCommand('glabStack.refresh', () => provider.refresh()),
 

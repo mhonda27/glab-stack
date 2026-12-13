@@ -35,21 +35,40 @@ export class StackItem extends vscode.TreeItem {
   }
 }
 
-/** Level 2: a diff within a stack. */
+/** Level 2: a diff within a stack. Checked when its branch is checked out. */
 export class DiffItem extends vscode.TreeItem {
   readonly kind = 'diff';
 
-  constructor(readonly stack: Stack, readonly diff: StackRef) {
+  constructor(readonly stack: Stack, readonly diff: StackRef, readonly isCheckedOut: boolean) {
     super(diff.description || diff.branch, vscode.TreeItemCollapsibleState.Collapsed);
+    const mrNumber = mergeRequestNumber(diff.mr);
     this.id = `diff:${stack.name}:${diff.sha}`;
-    this.contextValue = 'diff';
-    this.iconPath = new vscode.ThemeIcon('git-pull-request');
-    this.description = diff.branch;
+    this.contextValue = diff.mr ? 'diff.mr' : 'diff';
+    this.resourceUri = vscode.Uri.from({
+      scheme: STACK_URI_SCHEME,
+      path: `/${encodeURIComponent(stack.name)}/${encodeURIComponent(diff.sha)}`,
+      query: isCheckedOut ? 'current' : '',
+    });
+    this.iconPath = isCheckedOut
+      ? new vscode.ThemeIcon('git-pull-request', new vscode.ThemeColor('glabStack.currentStackForeground'))
+      : new vscode.ThemeIcon('git-pull-request');
+    this.checkboxState = isCheckedOut
+      ? vscode.TreeItemCheckboxState.Checked
+      : vscode.TreeItemCheckboxState.Unchecked;
+    this.description = mrNumber ? `!${mrNumber}` : diff.mr ? 'MR' : 'no MR';
     this.tooltip = new vscode.MarkdownString(
-      [`**${diff.description || diff.branch}**`, `Branch: \`${diff.branch}\``, diff.mr ? `MR: ${diff.mr}` : 'No MR']
-        .join('\n\n'),
+      [
+        `**${diff.description || diff.branch}**`,
+        `Branch: \`${diff.branch}\``,
+        diff.mr ? `MR: [${mrNumber ? `!${mrNumber}` : diff.mr}](${diff.mr})` : 'No MR',
+      ].join('\n\n'),
     );
   }
+}
+
+/** Extracts the merge request number from a GitLab merge request URL. */
+export function mergeRequestNumber(url: string): string | undefined {
+  return /\/merge_requests\/(\d+)/.exec(url)?.[1];
 }
 
 /** Level 3: a commit within a diff. */
@@ -82,11 +101,14 @@ export class FileItem extends vscode.TreeItem {
   }
 }
 
-/** Colors the label of the current stack. */
+/** Colors the labels of the current stack and of the checked-out diff. */
 export class StackDecorationProvider implements vscode.FileDecorationProvider {
   provideFileDecoration(uri: vscode.Uri): vscode.FileDecoration | undefined {
     if (uri.scheme === STACK_URI_SCHEME && uri.query === 'current') {
-      return { color: new vscode.ThemeColor('glabStack.currentStackForeground'), tooltip: 'Current stack' };
+      return {
+        color: new vscode.ThemeColor('glabStack.currentStackForeground'),
+        tooltip: uri.path.split('/').length > 2 ? 'Checked out' : 'Current stack',
+      };
     }
     return undefined;
   }
@@ -129,8 +151,12 @@ export class StackTreeProvider implements vscode.TreeDataProvider<StackNode> {
         return (await this.repository.getStacks()).map((stack) => new StackItem(stack));
       }
       switch (element.kind) {
-        case 'stack':
-          return element.stack.diffs.map((diff) => new DiffItem(element.stack, diff));
+        case 'stack': {
+          const currentBranch = await this.repository.getCurrentBranch();
+          return element.stack.diffs.map(
+            (diff) => new DiffItem(element.stack, diff, element.stack.isCurrent && diff.branch === currentBranch),
+          );
+        }
         case 'diff':
           // Oldest first, so that commits read top to bottom in the same order as the diffs.
           return (await this.repository.getCommits(element.stack, element.diff))

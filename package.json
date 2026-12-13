@@ -67,6 +67,32 @@
         "category": "Glab Stack"
       },
       {
+        "command": "glabStack.openMergeRequest",
+        "title": "Open Merge Request",
+        "category": "Glab Stack",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "glabStack.renameDiff",
+        "title": "Rename Diff...",
+        "category": "Glab Stack"
+      },
+      {
+        "command": "glabStack.splitDiffBefore",
+        "title": "Split Diff Before...",
+        "category": "Glab Stack"
+      },
+      {
+        "command": "glabStack.splitDiffAfter",
+        "title": "Split Diff After...",
+        "category": "Glab Stack"
+      },
+      {
+        "command": "glabStack.deleteDiff",
+        "title": "Delete Diff",
+        "category": "Glab Stack"
+      },
+      {
         "command": "glabStack.expandAllDiffs",
         "title": "Expand All Diffs",
         "category": "Glab Stack",
@@ -111,6 +137,31 @@
           "command": "glabStack.deleteStack",
           "when": "view == glabStack.stacks && viewItem =~ /^stack(\\.current)?$/",
           "group": "9_delete@1"
+        },
+        {
+          "command": "glabStack.openMergeRequest",
+          "when": "view == glabStack.stacks && viewItem == diff.mr",
+          "group": "inline"
+        },
+        {
+          "command": "glabStack.renameDiff",
+          "when": "view == glabStack.stacks && viewItem =~ /^diff(\\.mr)?$/",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "glabStack.splitDiffBefore",
+          "when": "view == glabStack.stacks && viewItem =~ /^diff(\\.mr)?$/",
+          "group": "2_split@1"
+        },
+        {
+          "command": "glabStack.splitDiffAfter",
+          "when": "view == glabStack.stacks && viewItem =~ /^diff(\\.mr)?$/",
+          "group": "2_split@2"
+        },
+        {
+          "command": "glabStack.deleteDiff",
+          "when": "view == glabStack.stacks && viewItem =~ /^diff(\\.mr)?$/",
+          "group": "9_delete@1"
         }
       ],
       "commandPalette": [
@@ -121,13 +172,33 @@
         {
           "command": "glabStack.deleteStack",
           "when": "false"
+        },
+        {
+          "command": "glabStack.openMergeRequest",
+          "when": "false"
+        },
+        {
+          "command": "glabStack.renameDiff",
+          "when": "false"
+        },
+        {
+          "command": "glabStack.splitDiffBefore",
+          "when": "false"
+        },
+        {
+          "command": "glabStack.splitDiffAfter",
+          "when": "false"
+        },
+        {
+          "command": "glabStack.deleteDiff",
+          "when": "false"
         }
       ]
     },
     "colors": [
       {
         "id": "glabStack.currentStackForeground",
-        "description": "Color of the current stack in the Glab Stack view.",
+        "description": "Color of the current stack and of the checked-out diff in the Glab Stack view.",
         "defaults": {
           "dark": "#73C991",
           "light": "#388A34",

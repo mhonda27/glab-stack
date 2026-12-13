@@ -1,9 +1,17 @@
+import { randomBytes } from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { git } from './git';
 import { CommitInfo, FileChange, Stack, StackRef } from './types';
 
 const FIELD_SEP = '\x1f';
+
+export interface SplitResult {
+  /** Metadata of the newly created diff. */
+  created: StackRef;
+  /** Remote the shortened diff branch was force-pushed to, if any. */
+  pushedTo?: string;
+}
 
 /**
  * Reads glab stack metadata and the related git history for one repository.
@@ -128,7 +136,6 @@ export class StackRepository {
   /**
    * Moves the whole stack onto a new base branch: rebases the top diff's branch onto it
    * (updating the branches of the lower diffs with --update-refs), then records the new base.
-   * The previously checked-out branch is restored afterwards.
    */
   async changeBaseBranch(stack: Stack, newBase: string): Promise<void> {
     if (stack.diffs.length > 0) {
@@ -136,26 +143,177 @@ export class StackRepository {
       if (!oldBase) {
         throw new Error(`The current base branch "${stack.baseBranch}" no longer exists, so the stack cannot be rebased.`);
       }
-      const top = stack.diffs[stack.diffs.length - 1].branch;
-      const original = (await git(this.root, ['branch', '--show-current'])).trim();
-      const restore = async () => {
-        if (original && original !== top) {
-          await git(this.root, ['checkout', original]).catch(() => undefined);
-        }
-      };
-      try {
-        await git(this.root, ['rebase', '--autostash', '--update-refs', '--onto', newBase, oldBase, top]);
-      } catch (error) {
-        await git(this.root, ['rebase', '--abort']).catch(() => undefined);
-        await restore();
-        throw new Error(
-          `Could not rebase "${stack.name}" onto "${newBase}" (conflicts or a git error). The stack was left unchanged. ` +
-            (error instanceof Error ? error.message : String(error)),
-        );
-      }
-      await restore();
+      await this.rebaseOnto(newBase, oldBase, stack.diffs[stack.diffs.length - 1].branch);
     }
     await fs.writeFile(path.join(this.stackDir, stack.name, 'BASE_BRANCH'), `${newBase}\n`, 'utf8');
+  }
+
+  async getCurrentBranch(): Promise<string> {
+    return (await git(this.root, ['branch', '--show-current'])).trim();
+  }
+
+  /** Changes only the diff's description in the stack metadata; commits are not touched. */
+  async renameDiff(stack: Stack, diff: StackRef, description: string): Promise<void> {
+    await this.writeRef(stack.name, { ...diff, description });
+  }
+
+  /**
+   * Splits a diff in two at `splitCommit`, which becomes the last commit of the lower part.
+   *
+   * - `before`: a new diff holding the lower commits is inserted below the diff; the diff's branch is unchanged.
+   * - `after`: the diff keeps the lower commits (its branch is moved back to `splitCommit`) and a new diff
+   *   holding the upper commits is inserted above it. The diff's branch then lags behind its remote branch,
+   *   so it is pushed with --force-with-lease when a remote branch exists.
+   */
+  async splitDiff(
+    stack: Stack,
+    diff: StackRef,
+    splitCommit: string,
+    position: 'before' | 'after',
+    description: string,
+  ): Promise<SplitResult> {
+    const index = stack.diffs.indexOf(diff);
+    const neighbor = position === 'before' ? stack.diffs[index - 1] : stack.diffs[index + 1];
+    const created = await this.newRef(stack, description);
+
+    if (position === 'before') {
+      created.prev = diff.prev;
+      created.next = diff.sha;
+      await git(this.root, ['branch', created.branch, splitCommit]);
+      await this.writeRef(stack.name, created);
+      await this.writeRef(stack.name, { ...diff, prev: created.sha });
+      if (neighbor) {
+        await this.writeRef(stack.name, { ...neighbor, next: created.sha });
+      }
+      return { created };
+    }
+
+    created.prev = diff.sha;
+    created.next = diff.next;
+    const oldTip = (await git(this.root, ['rev-parse', diff.branch])).trim();
+    if ((await this.getCurrentBranch()) === diff.branch) {
+      // Leave the diff's branch for the new one, which has the same tip, so the work tree stays as it is.
+      await git(this.root, ['checkout', '-b', created.branch]);
+    } else {
+      await git(this.root, ['branch', created.branch, oldTip]);
+    }
+    await git(this.root, ['branch', '-f', diff.branch, splitCommit]);
+    await this.writeRef(stack.name, created);
+    await this.writeRef(stack.name, { ...diff, next: created.sha });
+    if (neighbor) {
+      await this.writeRef(stack.name, { ...neighbor, prev: created.sha });
+    }
+    const pushedTo = await this.pushForceWithLease(diff.branch);
+    return { created, pushedTo };
+  }
+
+  /**
+   * Removes a diff from the stack: drops its commits by rebasing the diffs above it onto the diff below it
+   * (or the base branch), deletes its local branch and unlinks it from the stack metadata.
+   * Its remote branch and merge request are left untouched.
+   */
+  async deleteDiff(stack: Stack, diff: StackRef): Promise<void> {
+    const index = stack.diffs.indexOf(diff);
+    const below = stack.diffs[index - 1];
+    const above = stack.diffs[index + 1];
+    const top = stack.diffs[stack.diffs.length - 1];
+
+    if (above) {
+      const upstream = below ? below.branch : await this.resolveBase(stack.baseBranch);
+      if (!upstream) {
+        throw new Error(`The base branch "${stack.baseBranch}" no longer exists, so the diffs above cannot be rebased.`);
+      }
+      await this.rebaseOnto(upstream, diff.branch, top.branch);
+    }
+
+    if ((await this.getCurrentBranch()) === diff.branch) {
+      await git(this.root, ['checkout', (above ?? below)?.branch ?? stack.baseBranch]);
+    }
+    await git(this.root, ['branch', '-D', diff.branch]);
+
+    if (below) {
+      await this.writeRef(stack.name, { ...below, next: diff.next });
+    }
+    if (above) {
+      await this.writeRef(stack.name, { ...above, prev: diff.prev });
+    }
+    await fs.rm(this.refFile(stack.name, diff), { force: true });
+  }
+
+  /**
+   * Pushes a branch with --force-with-lease if it has a remote branch.
+   * Returns the remote it was pushed to, or undefined if it has none.
+   */
+  async pushForceWithLease(branch: string): Promise<string | undefined> {
+    const remote = await this.findRemoteOf(branch);
+    if (!remote) {
+      return undefined;
+    }
+    await git(this.root, ['push', '--force-with-lease', remote, `${branch}:${branch}`]);
+    return remote;
+  }
+
+  /** The remote that holds the branch: its configured upstream remote, or "origin" if origin has the branch. */
+  private async findRemoteOf(branch: string): Promise<string | undefined> {
+    const configured = await git(this.root, ['config', '--get', `branch.${branch}.remote`]).catch(() => '');
+    const candidates = [configured.trim(), 'origin'].filter((name) => name.length > 0);
+    for (const remote of candidates) {
+      try {
+        await git(this.root, ['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/${branch}`]);
+        return remote;
+      } catch {
+        // Try the next candidate.
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Rebases `upstream..top` onto `onto`, moving every branch in between along (--update-refs).
+   * Aborts on failure. The branch that was checked out before is checked out again either way.
+   */
+  private async rebaseOnto(onto: string, upstream: string, top: string): Promise<void> {
+    const original = await this.getCurrentBranch();
+    const restore = async () => {
+      if (original && original !== top) {
+        await git(this.root, ['checkout', original]).catch(() => undefined);
+      }
+    };
+    try {
+      await git(this.root, ['rebase', '--autostash', '--update-refs', '--onto', onto, upstream, top]);
+    } catch (error) {
+      await git(this.root, ['rebase', '--abort']).catch(() => undefined);
+      await restore();
+      throw new Error(
+        `Could not rebase onto "${onto}" (conflicts or a git error). Nothing was changed. ` +
+          (error instanceof Error ? error.message : String(error)),
+      );
+    }
+    await restore();
+  }
+
+  /** Creates metadata for a new diff, naming its branch like glab does: <prefix>-<stack>-<id>. */
+  private async newRef(stack: Stack, description: string): Promise<StackRef> {
+    const existing = new Set((await this.getBranches()).concat(stack.diffs.map((diff) => diff.sha)));
+    let id: string;
+    do {
+      id = randomBytes(4).toString('hex');
+    } while (existing.has(id));
+
+    const sample = stack.diffs.find((diff) => diff.branch.endsWith(`-${stack.name}-${diff.sha}`));
+    const prefix = sample ? sample.branch.slice(0, -`-${stack.name}-${sample.sha}`.length) : '';
+    const branch = prefix ? `${prefix}-${stack.name}-${id}` : `${stack.name}-${id}`;
+    return { prev: '', branch, sha: id, next: '', mr: '', description };
+  }
+
+  private refFile(stackName: string, ref: StackRef): string {
+    return path.join(this.stackDir, stackName, `${ref.sha}.json`);
+  }
+
+  /** Writes diff metadata in the same compact JSON format glab uses. */
+  private async writeRef(stackName: string, ref: StackRef): Promise<void> {
+    const { prev, branch, sha, next, mr, description } = ref;
+    await fs.writeFile(this.refFile(stackName, ref), JSON.stringify({ prev, branch, sha, next, mr, description }), 'utf8');
   }
 
   private async readBaseBranch(dir: string): Promise<string> {
