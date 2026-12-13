@@ -1,0 +1,62 @@
+{
+  "name": "glab-stack",
+  "displayName": "Glab Stack",
+  "description": "Manage GitLab stacked diffs (glab stack) and related git rebase operations from the VS Code UI.",
+  "version": "0.0.1",
+  "publisher": "glab-stack",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "SCM Providers"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "workspaceContains:.git"
+  ],
+  "contributes": {
+    "views": {
+      "scm": [
+        {
+          "id": "glabStack.stacks",
+          "name": "Glab Stack",
+          "when": "config.git.enabled != false"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "glabStack.stacks",
+        "contents": "No glab stacks found in this repository.\nCreate one with `glab stack create <name>`."
+      }
+    ],
+    "commands": [
+      {
+        "command": "glabStack.expandAllDiffs",
+        "title": "Expand All Diffs",
+        "category": "Glab Stack",
+        "icon": "$(expand-all)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "glabStack.expandAllDiffs",
+          "when": "view == glabStack.stacks",
+          "group": "navigation@5"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.4.0"
+  }
+}
