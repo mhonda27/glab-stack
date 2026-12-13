@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { registerCommands } from './commands';
 import { StackRepository } from './stackRepository';
-import { StackTreeProvider } from './stackTreeProvider';
+import { StackDecorationProvider, StackTreeProvider } from './stackTreeProvider';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const folder = vscode.workspace.workspaceFolders?.[0];
@@ -31,9 +31,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
   );
 
-  // Refresh when glab rewrites its stack metadata.
+  context.subscriptions.push(vscode.window.registerFileDecorationProvider(new StackDecorationProvider()));
+
+  // Refresh when glab rewrites its stack metadata or switches the current stack.
   const watcher = vscode.workspace.createFileSystemWatcher(
-    new vscode.RelativePattern(vscode.Uri.file(repository.stackDir), '**'),
+    new vscode.RelativePattern(vscode.Uri.file(repository.gitDir), '{stacked/**,GLAB_CURRENT_STACK}'),
   );
   watcher.onDidCreate(() => provider.refresh());
   watcher.onDidChange(() => provider.refresh());

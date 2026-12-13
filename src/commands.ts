@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { git } from './git';
 import { getOutputChannel, glab } from './glab';
 import { StackRepository } from './stackRepository';
-import { StackTreeProvider } from './stackTreeProvider';
+import { StackItem, StackTreeProvider } from './stackTreeProvider';
 
 /** Registers the commands shown in the "Glab Stack" view title bar. */
 export function registerCommands(
@@ -83,6 +83,63 @@ export function registerCommands(
       await run('Syncing stack', async () => {
         await glab(repository.root, ['stack', 'sync']);
         return 'Stack synced.';
+      });
+    }),
+
+    vscode.commands.registerCommand('glabStack.changeBaseBranch', async (item?: StackItem) => {
+      if (!(item instanceof StackItem)) {
+        return;
+      }
+      const { stack } = item;
+      const stackBranches = new Set(stack.diffs.map((diff) => diff.branch));
+      const branches = (await repository.getBranches()).filter(
+        (branch) => !stackBranches.has(branch) && branch !== stack.baseBranch,
+      );
+      const newBase = await vscode.window.showQuickPick(branches, {
+        title: `Change Base Branch of "${stack.name}"`,
+        placeHolder: `Current base: ${stack.baseBranch || '(unknown)'}. Select the new base branch.`,
+      });
+      if (!newBase) {
+        return;
+      }
+      if (stack.diffs.length > 0) {
+        const confirmed = await vscode.window.showWarningMessage(
+          `Rebase the ${stack.diffs.length} diff(s) of "${stack.name}" from "${stack.baseBranch}" onto "${newBase}"?`,
+          {
+            modal: true,
+            detail: 'The local diff branches are rewritten. Run Sync afterwards to update the remote branches and merge requests.',
+          },
+          'Rebase',
+        );
+        if (confirmed !== 'Rebase') {
+          return;
+        }
+      }
+      await run(`Changing base branch of "${stack.name}"`, async () => {
+        await repository.changeBaseBranch(stack, newBase);
+        return `"${stack.name}" now uses "${newBase}" as its base branch.`;
+      });
+    }),
+
+    vscode.commands.registerCommand('glabStack.deleteStack', async (item?: StackItem) => {
+      if (!(item instanceof StackItem)) {
+        return;
+      }
+      const { stack } = item;
+      const confirmed = await vscode.window.showWarningMessage(
+        `Delete stack "${stack.name}"?`,
+        {
+          modal: true,
+          detail: 'Only the stack metadata is deleted. Its branches, commits and merge requests are kept.',
+        },
+        'Delete',
+      );
+      if (confirmed !== 'Delete') {
+        return;
+      }
+      await run(`Deleting stack "${stack.name}"`, async () => {
+        await glab(repository.root, ['stack', 'delete', stack.name, '-y']);
+        return `Deleted stack "${stack.name}".`;
       });
     }),
   );

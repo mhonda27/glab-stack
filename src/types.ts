@@ -11,6 +11,8 @@ export interface StackRef {
 export interface Stack {
   name: string;
   baseBranch: string;
+  /** True for the stack that `glab stack` commands currently act on. */
+  isCurrent: boolean;
   /** Diffs ordered from the bottom of the stack (closest to base) to the top. */
   diffs: StackRef[];
 }

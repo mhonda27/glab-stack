@@ -57,6 +57,16 @@
         "icon": "$(save)"
       },
       {
+        "command": "glabStack.changeBaseBranch",
+        "title": "Change Base Branch...",
+        "category": "Glab Stack"
+      },
+      {
+        "command": "glabStack.deleteStack",
+        "title": "Delete Stack",
+        "category": "Glab Stack"
+      },
+      {
         "command": "glabStack.expandAllDiffs",
         "title": "Expand All Diffs",
         "category": "Glab Stack",
@@ -90,8 +100,42 @@
           "when": "view == glabStack.stacks",
           "group": "navigation@5"
         }
+      ],
+      "view/item/context": [
+        {
+          "command": "glabStack.changeBaseBranch",
+          "when": "view == glabStack.stacks && viewItem =~ /^stack(\\.current)?$/",
+          "group": "1_stack@1"
+        },
+        {
+          "command": "glabStack.deleteStack",
+          "when": "view == glabStack.stacks && viewItem =~ /^stack(\\.current)?$/",
+          "group": "9_delete@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "glabStack.changeBaseBranch",
+          "when": "false"
+        },
+        {
+          "command": "glabStack.deleteStack",
+          "when": "false"
+        }
       ]
-    }
+    },
+    "colors": [
+      {
+        "id": "glabStack.currentStackForeground",
+        "description": "Color of the current stack in the Glab Stack view.",
+        "defaults": {
+          "dark": "#73C991",
+          "light": "#388A34",
+          "highContrast": "#73C991",
+          "highContrastLight": "#388A34"
+        }
+      }
+    ]
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",

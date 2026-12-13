@@ -30,6 +30,15 @@ export class StackRepository {
     return path.join(this.gitCommonDir, 'stacked');
   }
 
+  /** File where glab records the stack that `glab stack` commands act on. */
+  get currentStackFile(): string {
+    return path.join(this.gitCommonDir, 'GLAB_CURRENT_STACK');
+  }
+
+  get gitDir(): string {
+    return this.gitCommonDir;
+  }
+
   async getStacks(): Promise<Stack[]> {
     let entries: string[];
     try {
@@ -38,6 +47,7 @@ export class StackRepository {
       return [];
     }
 
+    const current = await this.getCurrentStackName();
     const stacks: Stack[] = [];
     for (const name of entries.sort()) {
       const dir = path.join(this.stackDir, name);
@@ -47,6 +57,7 @@ export class StackRepository {
       stacks.push({
         name,
         baseBranch: await this.readBaseBranch(dir),
+        isCurrent: name === current,
         diffs: orderDiffs(await this.readRefs(dir)),
       });
     }
@@ -88,6 +99,63 @@ export class StackRepository {
       }
     }
     return files;
+  }
+
+  async getCurrentStackName(): Promise<string | undefined> {
+    try {
+      return (await fs.readFile(this.currentStackFile, 'utf8')).trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Local branch names, followed by remote-tracking branch names without a local counterpart. */
+  async getBranches(): Promise<string[]> {
+    const out = await git(this.root, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes']);
+    const local: string[] = [];
+    const remote: string[] = [];
+    for (const ref of out.split('\n').filter((line) => line.length > 0)) {
+      if (ref.startsWith('refs/heads/')) {
+        local.push(ref.slice('refs/heads/'.length));
+      } else if (!ref.endsWith('/HEAD')) {
+        remote.push(ref.slice('refs/remotes/'.length));
+      }
+    }
+    const localSet = new Set(local);
+    return [...local, ...remote.filter((name) => !localSet.has(name.slice(name.indexOf('/') + 1)))];
+  }
+
+  /**
+   * Moves the whole stack onto a new base branch: rebases the top diff's branch onto it
+   * (updating the branches of the lower diffs with --update-refs), then records the new base.
+   * The previously checked-out branch is restored afterwards.
+   */
+  async changeBaseBranch(stack: Stack, newBase: string): Promise<void> {
+    if (stack.diffs.length > 0) {
+      const oldBase = await this.resolveBase(stack.baseBranch);
+      if (!oldBase) {
+        throw new Error(`The current base branch "${stack.baseBranch}" no longer exists, so the stack cannot be rebased.`);
+      }
+      const top = stack.diffs[stack.diffs.length - 1].branch;
+      const original = (await git(this.root, ['branch', '--show-current'])).trim();
+      const restore = async () => {
+        if (original && original !== top) {
+          await git(this.root, ['checkout', original]).catch(() => undefined);
+        }
+      };
+      try {
+        await git(this.root, ['rebase', '--autostash', '--update-refs', '--onto', newBase, oldBase, top]);
+      } catch (error) {
+        await git(this.root, ['rebase', '--abort']).catch(() => undefined);
+        await restore();
+        throw new Error(
+          `Could not rebase "${stack.name}" onto "${newBase}" (conflicts or a git error). The stack was left unchanged. ` +
+            (error instanceof Error ? error.message : String(error)),
+        );
+      }
+      await restore();
+    }
+    await fs.writeFile(path.join(this.stackDir, stack.name, 'BASE_BRANCH'), `${newBase}\n`, 'utf8');
   }
 
   private async readBaseBranch(dir: string): Promise<string> {

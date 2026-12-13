@@ -3,6 +3,9 @@ import * as vscode from 'vscode';
 import { StackRepository } from './stackRepository';
 import { CommitInfo, FileChange, Stack, StackRef } from './types';
 
+/** URI scheme used only to attach decorations (the active stack's color) to tree items. */
+export const STACK_URI_SCHEME = 'glab-stack';
+
 export type StackNode = StackItem | DiffItem | CommitItem | FileItem;
 
 /** Level 1: a stack. */
@@ -10,11 +13,25 @@ export class StackItem extends vscode.TreeItem {
   readonly kind = 'stack';
 
   constructor(readonly stack: Stack) {
-    super(stack.name, vscode.TreeItemCollapsibleState.Collapsed);
+    super(
+      stack.baseBranch ? `${stack.name} ← ${stack.baseBranch}` : stack.name,
+      vscode.TreeItemCollapsibleState.Collapsed,
+    );
     this.id = `stack:${stack.name}`;
-    this.contextValue = 'stack';
-    this.iconPath = new vscode.ThemeIcon('layers');
-    this.tooltip = stack.baseBranch ? `${stack.name} (base: ${stack.baseBranch})` : stack.name;
+    this.contextValue = stack.isCurrent ? 'stack.current' : 'stack';
+    this.resourceUri = vscode.Uri.from({
+      scheme: STACK_URI_SCHEME,
+      path: `/${encodeURIComponent(stack.name)}`,
+      query: stack.isCurrent ? 'current' : '',
+    });
+    this.iconPath = stack.isCurrent
+      ? new vscode.ThemeIcon('layers-active', new vscode.ThemeColor('glabStack.currentStackForeground'))
+      : new vscode.ThemeIcon('layers');
+    this.tooltip = [
+      `Stack: ${stack.name}`,
+      `Base branch: ${stack.baseBranch || '(unknown)'}`,
+      ...(stack.isCurrent ? ['Current stack'] : []),
+    ].join('\n');
   }
 }
 
@@ -62,6 +79,16 @@ export class FileItem extends vscode.TreeItem {
     const dir = path.dirname(change.path);
     this.description = `${dir === '.' ? '' : dir} ${change.status}`.trim();
     this.tooltip = change.oldPath ? `${change.oldPath} → ${change.path} (${change.status})` : `${change.path} (${change.status})`;
+  }
+}
+
+/** Colors the label of the current stack. */
+export class StackDecorationProvider implements vscode.FileDecorationProvider {
+  provideFileDecoration(uri: vscode.Uri): vscode.FileDecoration | undefined {
+    if (uri.scheme === STACK_URI_SCHEME && uri.query === 'current') {
+      return { color: new vscode.ThemeColor('glabStack.currentStackForeground'), tooltip: 'Current stack' };
+    }
+    return undefined;
   }
 }
 
