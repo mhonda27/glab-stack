@@ -98,6 +98,8 @@ export class FileItem extends vscode.TreeItem {
     const dir = path.dirname(change.path);
     this.description = `${dir === '.' ? '' : dir} ${change.status}`.trim();
     this.tooltip = change.oldPath ? `${change.oldPath} → ${change.path} (${change.status})` : `${change.path} (${change.status})`;
+    // Opens the file on a click and its changes on a double click.
+    this.command = { command: 'glabStack.clickFile', title: 'Open File', arguments: [this] };
   }
 }
 

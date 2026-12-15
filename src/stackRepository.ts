@@ -167,6 +167,11 @@ export class StackRepository {
     return files;
   }
 
+  /** Content of a file at a revision. `filePath` is relative to the repository root. */
+  getFileContent(revision: string, filePath: string): Promise<string> {
+    return git(this.root, ['cat-file', 'blob', `${revision}:${filePath}`]);
+  }
+
   async getCurrentStackName(): Promise<string | undefined> {
     try {
       return (await fs.readFile(this.currentStackFile, 'utf8')).trim() || undefined;

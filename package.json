@@ -103,6 +103,16 @@
         "category": "Glab Stack"
       },
       {
+        "command": "glabStack.openFile",
+        "title": "Open File",
+        "category": "Glab Stack"
+      },
+      {
+        "command": "glabStack.openChanges",
+        "title": "Open Changes",
+        "category": "Glab Stack"
+      },
+      {
         "command": "glabStack.copyCommitId",
         "title": "Copy Commit ID",
         "category": "Glab Stack"
@@ -211,6 +221,16 @@
           "group": "9_delete@1"
         },
         {
+          "command": "glabStack.openFile",
+          "when": "view == glabStack.stacks && viewItem == file",
+          "group": "navigation@1"
+        },
+        {
+          "command": "glabStack.openChanges",
+          "when": "view == glabStack.stacks && viewItem == file",
+          "group": "navigation@2"
+        },
+        {
           "command": "glabStack.copyCommitId",
           "when": "view == glabStack.stacks && viewItem == commit",
           "group": "5_copy@1"
@@ -251,6 +271,14 @@
         },
         {
           "command": "glabStack.dropCommit",
+          "when": "false"
+        },
+        {
+          "command": "glabStack.openFile",
+          "when": "false"
+        },
+        {
+          "command": "glabStack.openChanges",
           "when": "false"
         },
         {

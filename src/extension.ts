@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { createRunner, registerCommands } from './commands';
 import { registerCommitCommands } from './commitCommands';
 import { StackDragAndDropController, registerCheckoutOnCheck, registerDiffCommands } from './diffCommands';
+import { registerFileCommands } from './fileCommands';
 import { registerRewriteCommands } from './rewriteUi';
 import { StackRepository } from './stackRepository';
 import { StackDecorationProvider, StackTreeProvider } from './stackTreeProvider';
@@ -40,6 +41,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
   registerDiffCommands(context, repository, run);
   registerCommitCommands(context, repository, run);
+  registerFileCommands(context, repository);
   registerCheckoutOnCheck(context, view, repository, provider, run);
   const syncRewriteState = registerRewriteCommands(context, view, repository, run);
   void syncRewriteState();
