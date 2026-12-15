@@ -93,6 +93,33 @@
         "category": "Glab Stack"
       },
       {
+        "command": "glabStack.rewordCommit",
+        "title": "Change Commit Message...",
+        "category": "Glab Stack"
+      },
+      {
+        "command": "glabStack.dropCommit",
+        "title": "Delete Commit",
+        "category": "Glab Stack"
+      },
+      {
+        "command": "glabStack.copyCommitId",
+        "title": "Copy Commit ID",
+        "category": "Glab Stack"
+      },
+      {
+        "command": "glabStack.continueRewrite",
+        "title": "Continue Rebase",
+        "category": "Glab Stack",
+        "icon": "$(debug-continue)"
+      },
+      {
+        "command": "glabStack.abortRewrite",
+        "title": "Abort Rebase",
+        "category": "Glab Stack",
+        "icon": "$(discard)"
+      },
+      {
         "command": "glabStack.expandAllDiffs",
         "title": "Expand All Diffs",
         "category": "Glab Stack",
@@ -101,6 +128,16 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "glabStack.continueRewrite",
+          "when": "view == glabStack.stacks && glabStack.rewritePending",
+          "group": "navigation@0"
+        },
+        {
+          "command": "glabStack.abortRewrite",
+          "when": "view == glabStack.stacks && glabStack.rewritePending",
+          "group": "navigation@0"
+        },
         {
           "command": "glabStack.refresh",
           "when": "view == glabStack.stacks",
@@ -162,6 +199,21 @@
           "command": "glabStack.deleteDiff",
           "when": "view == glabStack.stacks && viewItem =~ /^diff(\\.mr)?$/",
           "group": "9_delete@1"
+        },
+        {
+          "command": "glabStack.rewordCommit",
+          "when": "view == glabStack.stacks && viewItem == commit",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "glabStack.dropCommit",
+          "when": "view == glabStack.stacks && viewItem == commit",
+          "group": "9_delete@1"
+        },
+        {
+          "command": "glabStack.copyCommitId",
+          "when": "view == glabStack.stacks && viewItem == commit",
+          "group": "5_copy@1"
         }
       ],
       "commandPalette": [
@@ -192,6 +244,26 @@
         {
           "command": "glabStack.deleteDiff",
           "when": "false"
+        },
+        {
+          "command": "glabStack.rewordCommit",
+          "when": "false"
+        },
+        {
+          "command": "glabStack.dropCommit",
+          "when": "false"
+        },
+        {
+          "command": "glabStack.copyCommitId",
+          "when": "false"
+        },
+        {
+          "command": "glabStack.continueRewrite",
+          "when": "glabStack.rewritePending"
+        },
+        {
+          "command": "glabStack.abortRewrite",
+          "when": "glabStack.rewritePending"
         }
       ]
     },

@@ -1,10 +1,68 @@
 import { randomBytes } from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { emptiedDiffs } from './commitEdits';
 import { git } from './git';
 import { CommitInfo, FileChange, Stack, StackRef } from './types';
 
 const FIELD_SEP = '\x1f';
+
+/** One commit line of a rebase todo list. */
+export interface TodoEntry {
+  action: 'pick' | 'fixup' | 'squash';
+  sha: string;
+  /** New full commit message, applied right after the commit is picked. */
+  message?: string;
+}
+
+/** The commits of one diff, oldest first, as they should be after the rewrite. */
+export interface DiffSegment {
+  diff: StackRef;
+  entries: TodoEntry[];
+}
+
+export interface RewriteResult {
+  /** Branches of the remaining diffs whose commit changed. */
+  changed: string[];
+  /** Diffs removed from the stack because all their commits moved to other diffs. */
+  removed: StackRef[];
+  /** Branches force-pushed afterwards (only when the rewrite asked for it). */
+  pushed: string[];
+  /** True when the rebase was aborted, so nothing changed. */
+  aborted: boolean;
+}
+
+/** Result of starting or continuing a stack rewrite. */
+export type RewriteOutcome =
+  | ({ status: 'done' } & RewriteResult)
+  /** The rebase stopped at a conflict and waits until the files are resolved and staged. */
+  | { status: 'conflict'; title: string; files: string[] };
+
+export interface RewriteOptions {
+  /** Short description of the operation, shown while the rewrite waits for conflict resolution. */
+  title: string;
+  /** Remove a diff that loses its last commit instead of refusing the edit. */
+  removeEmptied?: boolean;
+  /** Force-push the changed branches that exist on a remote when the rewrite finishes. */
+  push?: boolean;
+}
+
+/** What is left to do after the rebase of a stack rewrite, kept on disk while it waits for conflicts. */
+interface PendingRewrite {
+  title: string;
+  stackName: string;
+  /** Branch checked out before the rewrite started. */
+  original: string;
+  /** Branch to check out instead when the rewrite completes, because `original` goes away. */
+  landing?: string;
+  /** The branch being rebased. */
+  top: string;
+  kept: StackRef[];
+  removed: StackRef[];
+  /** Branch tips before the rewrite. */
+  before: Record<string, string>;
+  push: boolean;
+}
 
 export interface SplitResult {
   /** Metadata of the newly created diff. */
@@ -240,6 +298,261 @@ export class StackRepository {
     await fs.rm(this.refFile(stack.name, diff), { force: true });
   }
 
+  /** Full commit message of a commit. */
+  async getCommitMessage(sha: string): Promise<string> {
+    return (await git(this.root, ['log', '-1', '--format=%B', sha])).replace(/\s+$/, '');
+  }
+
+  /**
+   * Rewrites the history of the whole stack with one interactive rebase.
+   * `edit` receives the diffs' commits (oldest first) and changes them in place: reorder, move between
+   * diffs, drop, or turn into fixup/squash. Each diff's branch is placed after its last commit.
+   *
+   * If the rebase stops at a conflict, it is left in progress and `conflict` is returned: resolve and stage
+   * the files, then call continueRewrite (or abortRewrite). Other failures abort the rebase; nothing changes.
+   *
+   * A diff cannot exist without commits. With `removeEmptied`, a diff that loses its last commit is removed
+   * from the stack together with its local branch; otherwise such an edit is refused.
+   */
+  async rewriteStack(
+    stack: Stack,
+    edit: (segments: DiffSegment[]) => void,
+    options: RewriteOptions,
+  ): Promise<RewriteOutcome> {
+    await this.assertNoRebaseInProgress();
+    if (stack.diffs.length === 0) {
+      return { status: 'done', changed: [], removed: [], pushed: [], aborted: false };
+    }
+    const segments: DiffSegment[] = [];
+    for (const diff of stack.diffs) {
+      const commits = (await this.getCommits(stack, diff)).reverse();
+      segments.push({ diff, entries: commits.map((commit) => ({ action: 'pick', sha: commit.sha })) });
+    }
+    const original = segments.map((segment) => ({ diff: segment.diff, entries: [...segment.entries] }));
+    edit(segments);
+    const removed = emptiedDiffs(original, segments);
+    const kept = segments.filter((segment) => !removed.includes(segment.diff));
+    if (removed.length > 0 && (!options.removeEmptied || kept.length === 0)) {
+      throw new Error(
+        `Diff "${removed[0].description}" would be left without commits. ` +
+          'To discard its commits, use Delete Diff instead.',
+      );
+    }
+
+    // If HEAD is on a diff that goes away, continue on the diff that received its commits.
+    const currentBranch = await this.getCurrentBranch();
+    const currentRemoved = original.find((s) => removed.includes(s.diff) && s.diff.branch === currentBranch);
+    const landing =
+      currentRemoved &&
+      kept.find((s) => s.entries.some((entry) => currentRemoved.entries.some((old) => old.sha === entry.sha)))?.diff
+        .branch;
+
+    const top = kept[kept.length - 1].diff.branch;
+    const firstCommit = original.flatMap((segment) => segment.entries)[0];
+    const upstream = (await this.resolveBase(stack.baseBranch)) ?? (firstCommit ? `${firstCommit.sha}^` : top);
+    const forkPoint = (await git(this.root, ['merge-base', upstream, top])).trim();
+
+    // Everything the rebase needs after a conflict stays here until the rewrite finishes.
+    const stateDir = this.rewriteStateDir;
+    await fs.rm(stateDir, { recursive: true, force: true });
+    await fs.mkdir(stateDir, { recursive: true });
+    const lines: string[] = [];
+    for (const [index, segment] of kept.entries()) {
+      for (const [i, entry] of segment.entries.entries()) {
+        lines.push(`${entry.action} ${entry.sha}`);
+        if (entry.message !== undefined) {
+          const file = path.join(stateDir, `message-${index}-${i}.txt`);
+          await fs.writeFile(file, `${entry.message}\n`, 'utf8');
+          lines.push(`exec git commit --amend --only --no-verify --allow-empty -F ${shellQuote(file)}`);
+        }
+      }
+      // The top branch is the one being rebased, so git moves it by itself.
+      if (index < kept.length - 1) {
+        lines.push(`update-ref refs/heads/${segment.diff.branch}`);
+      }
+    }
+    const todo = path.join(stateDir, 'todo');
+    await fs.writeFile(todo, `${lines.join('\n')}\n`, 'utf8');
+    const state: PendingRewrite = {
+      title: options.title,
+      stackName: stack.name,
+      original: currentBranch,
+      landing,
+      top,
+      kept: kept.map((segment) => segment.diff),
+      removed,
+      before: Object.fromEntries(await this.branchTips(stack)),
+      push: options.push ?? false,
+    };
+    await fs.writeFile(this.rewriteStateFile, JSON.stringify(state, null, 2), 'utf8');
+
+    try {
+      await git(this.root, ['rebase', '--autostash', '-i', '--empty=drop', '--onto', forkPoint, forkPoint, top], {
+        GIT_SEQUENCE_EDITOR: `cp ${shellQuote(todo)}`,
+        ...REBASE_EDITOR_ENV,
+      });
+    } catch (error) {
+      return this.stoppedRewrite(state, error);
+    }
+    return { status: 'done', ...(await this.finishRewrite()) };
+  }
+
+  /** The stack rewrite waiting for conflict resolution, if any. */
+  async getPendingRewrite(): Promise<{ title: string; stackName: string } | undefined> {
+    try {
+      const state = JSON.parse(await fs.readFile(this.rewriteStateFile, 'utf8')) as PendingRewrite;
+      return { title: state.title, stackName: state.stackName };
+    } catch {
+      return undefined;
+    }
+  }
+
+  async isRebaseInProgress(): Promise<boolean> {
+    for (const name of ['rebase-merge', 'rebase-apply']) {
+      const dir = (await git(this.root, ['rev-parse', '--git-path', name])).trim();
+      if (await fs.stat(path.resolve(this.root, dir)).then(() => true, () => false)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Files with unresolved conflicts (not yet staged). */
+  async getConflictedFiles(): Promise<string[]> {
+    const out = await git(this.root, ['diff', '--name-only', '--diff-filter=U']);
+    return out.split('\n').filter((line) => line.length > 0);
+  }
+
+  /**
+   * Continues a stack rewrite that stopped at a conflict. Returns `conflict` again while files are still
+   * unresolved or when the next commit conflicts too.
+   */
+  async continueRewrite(): Promise<RewriteOutcome> {
+    const state = await this.readRewriteState();
+    if (await this.isRebaseInProgress()) {
+      const files = await this.getConflictedFiles();
+      if (files.length > 0) {
+        return { status: 'conflict', title: state.title, files };
+      }
+      try {
+        await git(this.root, ['rebase', '--continue'], REBASE_EDITOR_ENV);
+      } catch (error) {
+        return this.stoppedRewrite(state, error, false);
+      }
+    }
+    return { status: 'done', ...(await this.finishRewrite()) };
+  }
+
+  /** Aborts a stack rewrite that stopped at a conflict, restoring the stack as it was. */
+  async abortRewrite(): Promise<void> {
+    if (await this.isRebaseInProgress()) {
+      await git(this.root, ['rebase', '--abort']);
+    }
+    await this.finishRewrite();
+  }
+
+  /**
+   * Completes a stack rewrite whose rebase is no longer in progress: checks out the right branch and, if the
+   * rebase completed (also when it was continued outside this extension), removes emptied diffs and pushes.
+   * When the rebase was aborted, only the previously checked-out branch is restored.
+   */
+  async finishRewrite(): Promise<RewriteResult> {
+    const state = await this.readRewriteState();
+    if (await this.isRebaseInProgress()) {
+      throw new Error('The rebase is still in progress.');
+    }
+    const tips = await this.branchTips({ diffs: [...state.kept, ...state.removed] } as Stack);
+    const completed = tips.get(state.top) !== state.before[state.top];
+    const target = completed ? (state.landing ?? state.original) : state.original;
+    if (target && target !== (await this.getCurrentBranch())) {
+      await git(this.root, ['checkout', target]).catch(() => undefined);
+    }
+    if (!completed) {
+      await fs.rm(this.rewriteStateDir, { recursive: true, force: true });
+      return { changed: [], removed: [], pushed: [], aborted: true };
+    }
+
+    if (state.removed.length > 0) {
+      await this.unlinkDiffs({ name: state.stackName } as Stack, state.kept, state.removed);
+    }
+    const changed = state.kept.map((diff) => diff.branch).filter((branch) => tips.get(branch) !== state.before[branch]);
+    await fs.rm(this.rewriteStateDir, { recursive: true, force: true });
+    const pushed = state.push ? await this.pushChangedBranches(changed) : [];
+    return { changed, removed: state.removed, pushed, aborted: false };
+  }
+
+  /** Handles a rebase that stopped: waits on a conflict, otherwise aborts the rewrite and rethrows. */
+  private async stoppedRewrite(state: PendingRewrite, error: unknown, abortOnFailure = true): Promise<RewriteOutcome> {
+    if (await this.isRebaseInProgress()) {
+      const files = await this.getConflictedFiles();
+      if (files.length > 0) {
+        return { status: 'conflict', title: state.title, files };
+      }
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    if (!abortOnFailure) {
+      throw new Error(`git rebase --continue failed. Fix the problem, then continue or abort. ${message}`);
+    }
+    await this.abortRewrite().catch(() => undefined);
+    throw new Error(`The rebase failed, so it was aborted and nothing was changed. ${message}`);
+  }
+
+  private async assertNoRebaseInProgress(): Promise<void> {
+    if ((await this.getPendingRewrite()) || (await this.isRebaseInProgress())) {
+      throw new Error('A rebase is in progress. Continue or abort it first.');
+    }
+  }
+
+  private async readRewriteState(): Promise<PendingRewrite> {
+    try {
+      return JSON.parse(await fs.readFile(this.rewriteStateFile, 'utf8')) as PendingRewrite;
+    } catch {
+      throw new Error('There is no stack rewrite in progress.');
+    }
+  }
+
+  private get rewriteStateDir(): string {
+    return path.join(this.gitCommonDir, 'glab-stack-rewrite');
+  }
+
+  private get rewriteStateFile(): string {
+    return path.join(this.rewriteStateDir, 'state.json');
+  }
+
+  /** Links the kept diffs to each other, then deletes the removed diffs' metadata and local branches. */
+  private async unlinkDiffs(stack: Stack, kept: StackRef[], removed: StackRef[]): Promise<void> {
+    for (const [i, diff] of kept.entries()) {
+      const prev = kept[i - 1]?.sha ?? '';
+      const next = kept[i + 1]?.sha ?? '';
+      if (diff.prev !== prev || diff.next !== next) {
+        await this.writeRef(stack.name, { ...diff, prev, next });
+      }
+    }
+    for (const diff of removed) {
+      await fs.rm(this.refFile(stack.name, diff), { force: true });
+      await git(this.root, ['branch', '-D', diff.branch]).catch(() => undefined);
+    }
+  }
+
+  /** Force-pushes (with lease) each branch that exists on a remote. Returns the branches pushed. */
+  async pushChangedBranches(branches: string[]): Promise<string[]> {
+    const pushed: string[] = [];
+    for (const branch of branches) {
+      if (await this.pushForceWithLease(branch)) {
+        pushed.push(branch);
+      }
+    }
+    return pushed;
+  }
+
+  private async branchTips(stack: Stack): Promise<Map<string, string>> {
+    const tips = new Map<string, string>();
+    for (const diff of stack.diffs) {
+      tips.set(diff.branch, (await git(this.root, ['rev-parse', diff.branch]).catch(() => '')).trim());
+    }
+    return tips;
+  }
+
   /**
    * Pushes a branch with --force-with-lease if it has a remote branch.
    * Returns the remote it was pushed to, or undefined if it has none.
@@ -268,28 +581,39 @@ export class StackRepository {
     return undefined;
   }
 
-  /**
-   * Rebases `upstream..top` onto `onto`, moving every branch in between along (--update-refs).
-   * Aborts on failure. The branch that was checked out before is checked out again either way.
-   */
+  /** Rebases `upstream..top` onto `onto`, moving every branch in between along (--update-refs). */
   private async rebaseOnto(onto: string, upstream: string, top: string): Promise<void> {
+    await this.runRebase(['--update-refs', '--onto', onto, upstream, top], top);
+  }
+
+  /**
+   * Runs `git rebase --autostash <args>`, which checks out `top`. Aborts on failure.
+   * The branch that was checked out before is checked out again either way, unless `landing` names
+   * another branch to check out on success.
+   */
+  private async runRebase(
+    args: string[],
+    top: string,
+    env: NodeJS.ProcessEnv = {},
+    landing?: string,
+  ): Promise<void> {
     const original = await this.getCurrentBranch();
-    const restore = async () => {
-      if (original && original !== top) {
-        await git(this.root, ['checkout', original]).catch(() => undefined);
+    const restore = async (branch = original) => {
+      if (branch && branch !== top) {
+        await git(this.root, ['checkout', branch]).catch(() => undefined);
       }
     };
     try {
-      await git(this.root, ['rebase', '--autostash', '--update-refs', '--onto', onto, upstream, top]);
+      await git(this.root, ['rebase', '--autostash', ...args], env);
     } catch (error) {
       await git(this.root, ['rebase', '--abort']).catch(() => undefined);
       await restore();
       throw new Error(
-        `Could not rebase onto "${onto}" (conflicts or a git error). Nothing was changed. ` +
+        'The rebase failed (conflicts or a git error), so it was aborted and nothing was changed. ' +
           (error instanceof Error ? error.message : String(error)),
       );
     }
-    await restore();
+    await restore(landing);
   }
 
   /** Creates metadata for a new diff, naming its branch like glab does: <prefix>-<stack>-<id>. */
@@ -354,6 +678,13 @@ export class StackRepository {
     }
     return undefined;
   }
+}
+
+/** Accepts commit messages (e.g. of a squash, or after a conflict) without opening an editor. */
+const REBASE_EDITOR_ENV = { GIT_EDITOR: 'true' };
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 /** Orders diffs by following prev/next links from the first diff; unlinked diffs are appended. */

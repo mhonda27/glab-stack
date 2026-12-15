@@ -4,17 +4,30 @@ import { getOutputChannel, glab } from './glab';
 import { StackRepository } from './stackRepository';
 import { StackItem, StackTreeProvider } from './stackTreeProvider';
 
-export type Runner = (title: string, task: () => Promise<string | void>) => Promise<void>;
+export interface RunOptions {
+  /** Allow running while a rebase is in progress (only for continuing or aborting it). */
+  duringRebase?: boolean;
+}
+
+export interface Runner {
+  (title: string, task: () => Promise<string | void>, options?: RunOptions): Promise<void>;
+  /** True while an operation is running. */
+  isBusy(): boolean;
+}
 
 /**
  * Returns a function that runs one operation at a time with a progress notification,
  * reports its result or error, and then refreshes the tree.
  */
-export function createRunner(provider: StackTreeProvider): Runner {
+export function createRunner(provider: StackTreeProvider, repository: StackRepository): Runner {
   let busy = false;
-  return async (title, task) => {
+  const run = async (title: string, task: () => Promise<string | void>, options: RunOptions = {}) => {
     if (busy) {
       vscode.window.showWarningMessage('Glab Stack: another operation is still running.');
+      return;
+    }
+    if (!options.duringRebase && ((await repository.getPendingRewrite()) || (await repository.isRebaseInProgress()))) {
+      vscode.window.showWarningMessage('Glab Stack: a rebase is in progress. Continue or abort it first.');
       return;
     }
     busy = true;
@@ -39,6 +52,7 @@ export function createRunner(provider: StackTreeProvider): Runner {
       provider.refresh();
     }
   };
+  return Object.assign(run, { isBusy: () => busy });
 }
 
 /** Registers the commands shown in the "Glab Stack" view title bar. */

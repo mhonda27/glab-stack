@@ -3,10 +3,11 @@ import { Runner } from './commands';
 import { git } from './git';
 import { glab } from './glab';
 import { StackRepository } from './stackRepository';
-import { DiffItem, StackNode, StackTreeProvider } from './stackTreeProvider';
+import { handleCommitDrop } from './commitCommands';
+import { CommitItem, DiffItem, StackNode, StackTreeProvider } from './stackTreeProvider';
 import { Stack, StackRef } from './types';
 
-const DIFF_MIME = 'application/vnd.code.tree.glabstack.stacks';
+const TREE_MIME = 'application/vnd.code.tree.glabstack.stacks';
 
 /** Registers the diff context menu commands and the inline "open merge request" action. */
 export function registerDiffCommands(
@@ -105,10 +106,13 @@ export function registerCheckoutOnCheck(
   );
 }
 
-/** Dragging a diff onto another diff of the same stack reorders the stack. */
-export class DiffDragAndDropController implements vscode.TreeDragAndDropController<StackNode> {
-  readonly dragMimeTypes = [DIFF_MIME];
-  readonly dropMimeTypes = [DIFF_MIME];
+/**
+ * Drag and drop in the tree: a diff onto another diff reorders the stack; a commit onto a commit or a diff
+ * moves, folds or transfers the commit (see handleCommitDrop).
+ */
+export class StackDragAndDropController implements vscode.TreeDragAndDropController<StackNode> {
+  readonly dragMimeTypes = [TREE_MIME];
+  readonly dropMimeTypes = [TREE_MIME];
 
   constructor(
     private readonly repository: StackRepository,
@@ -116,14 +120,18 @@ export class DiffDragAndDropController implements vscode.TreeDragAndDropControll
   ) {}
 
   handleDrag(source: readonly StackNode[], dataTransfer: vscode.DataTransfer): void {
-    const diffs = source.filter((item): item is DiffItem => item instanceof DiffItem);
-    if (diffs.length === 1) {
-      dataTransfer.set(DIFF_MIME, new vscode.DataTransferItem(diffs[0]));
+    const item = source.length === 1 ? source[0] : undefined;
+    if (item instanceof DiffItem || item instanceof CommitItem) {
+      dataTransfer.set(TREE_MIME, new vscode.DataTransferItem(item));
     }
   }
 
   async handleDrop(target: StackNode | undefined, dataTransfer: vscode.DataTransfer): Promise<void> {
-    const source = dataTransfer.get(DIFF_MIME)?.value as DiffItem | undefined;
+    const source = dataTransfer.get(TREE_MIME)?.value as StackNode | undefined;
+    if (source instanceof CommitItem && (target instanceof CommitItem || target instanceof DiffItem)) {
+      await handleCommitDrop(this.repository, this.run, source, target);
+      return;
+    }
     if (!(source instanceof DiffItem) || !(target instanceof DiffItem) || source.diff.sha === target.diff.sha) {
       return;
     }
