@@ -21,7 +21,13 @@ A VS Code extension for working with GitLab [stacked diffs](https://docs.gitlab.
 
 ## Installation
 
-The extension is installed from source:
+Search for **Glab Stack** in the Extensions view of VS Code, or run:
+
+```sh
+code --install-extension mhonda27.glab-stack
+```
+
+To install from source instead:
 
 ```sh
 npm install
@@ -29,7 +35,7 @@ npx @vscode/vsce package
 code --install-extension glab-stack-0.0.1.vsix
 ```
 
-Then reload the VS Code window and open the Source Control panel.
+Then open the Source Control panel.
 
 ## Getting started
 

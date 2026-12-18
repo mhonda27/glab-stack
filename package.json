@@ -3,7 +3,7 @@
   "displayName": "Glab Stack",
   "description": "Manage GitLab stacked diffs (glab stack) and related git rebase operations from the VS Code UI.",
   "version": "0.0.1",
-  "publisher": "glab-stack",
+  "publisher": "mhonda27",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -14,6 +14,13 @@
   },
   "categories": [
     "SCM Providers"
+  ],
+  "keywords": [
+    "gitlab",
+    "glab",
+    "stacked diffs",
+    "merge request",
+    "rebase"
   ],
   "main": "./out/extension.js",
   "activationEvents": [
