@@ -4,6 +4,7 @@
   "description": "Manage GitLab stacked diffs (glab stack) and related git rebase operations from the VS Code UI.",
   "version": "0.0.1",
   "publisher": "mhonda27",
+  "icon": "images/icon.png",
   "license": "MIT",
   "repository": {
     "type": "git",
