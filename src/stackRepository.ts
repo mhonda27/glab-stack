@@ -1,7 +1,8 @@
 import { randomBytes } from 'crypto';
 import * as fs from 'fs/promises';
+import * as os from 'os';
 import * as path from 'path';
-import { emptiedDiffs } from './commitEdits';
+import { emptiedDiffs, replaceCommit } from './commitEdits';
 import { git } from './git';
 import { CommitInfo, FileChange, Stack, StackRef } from './types';
 
@@ -301,6 +302,64 @@ export class StackRepository {
       await this.writeRef(stack.name, { ...above, prev: diff.prev });
     }
     await fs.rm(this.refFile(stack.name, diff), { force: true });
+  }
+
+  /**
+   * Splits a commit by files: the commit keeps every file except `movedFiles`, whose changes go into a new
+   * commit right after it. Both keep the original author and date. Together they have the same result as the
+   * original commit, so the commits after them apply without conflicts.
+   */
+  async splitCommit(
+    stack: Stack,
+    sha: string,
+    movedFiles: FileChange[],
+    newMessage: string,
+    options: RewriteOptions,
+  ): Promise<RewriteOutcome> {
+    if (movedFiles.length === 0) {
+      throw new Error('Both commits need at least one file.');
+    }
+    const parent = (await git(this.root, ['rev-parse', '--verify', `${sha}^`])).trim();
+    const tree = (await git(this.root, ['rev-parse', `${sha}^{tree}`])).trim();
+    const parentTree = (await git(this.root, ['rev-parse', `${parent}^{tree}`])).trim();
+
+    // Build the first commit's content in a temporary index, away from the user's index and work tree.
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'glab-stack-'));
+    let keptTree: string;
+    try {
+      const env = { GIT_INDEX_FILE: path.join(tempDir, 'index') };
+      const pathsFile = path.join(tempDir, 'paths');
+      // A rename is undone as a whole: the new path goes away and the old one comes back.
+      const paths = movedFiles.flatMap((file) => (file.status === 'R' && file.oldPath ? [file.oldPath, file.path] : [file.path]));
+      await fs.writeFile(pathsFile, paths.join('\0'), 'utf8');
+      await git(this.root, ['read-tree', tree], env);
+      await git(
+        this.root,
+        [
+          '--literal-pathspecs',
+          'restore',
+          '--staged',
+          `--source=${parent}`,
+          `--pathspec-from-file=${pathsFile}`,
+          '--pathspec-file-nul',
+        ],
+        env,
+      );
+      keptTree = (await git(this.root, ['write-tree'], env)).trim();
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+    if (keptTree === tree || keptTree === parentTree) {
+      throw new Error('Both commits need at least one file.');
+    }
+
+    const [name, email, date] = (await git(this.root, ['log', '-1', '--format=%an%n%ae%n%aI', sha])).split('\n');
+    const author = { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_AUTHOR_DATE: date };
+    const commit = async (commitTree: string, commitParent: string, message: string) =>
+      (await git(this.root, ['commit-tree', commitTree, '-p', commitParent, '-m', message], author)).trim();
+    const first = await commit(keptTree, parent, await this.getCommitMessage(sha));
+    const second = await commit(tree, first, newMessage);
+    return this.rewriteStack(stack, (segments) => replaceCommit(segments, sha, [first, second]), options);
   }
 
   /** Full commit message of a commit. */

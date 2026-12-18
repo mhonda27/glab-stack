@@ -4,6 +4,7 @@ import { foldCommit, moveCommit, moveCommitToDiff, dropCommit, rewordCommit } fr
 import { DiffSegment, StackRepository } from './stackRepository';
 import { runRewrite } from './rewriteUi';
 import { CommitItem, DiffItem } from './stackTreeProvider';
+import { FileChange } from './types';
 
 /** Registers the commit context menu commands. */
 export function registerCommitCommands(
@@ -41,6 +42,12 @@ export function registerCommitCommands(
       );
     }),
 
+    vscode.commands.registerCommand('glabStack.splitCommit', async (item?: CommitItem) => {
+      if (item instanceof CommitItem) {
+        await splitCommit(repository, run, item);
+      }
+    }),
+
     vscode.commands.registerCommand('glabStack.dropCommit', async (item?: CommitItem) => {
       if (!(item instanceof CommitItem)) {
         return;
@@ -56,6 +63,72 @@ export function registerCommitCommands(
       await rewrite(repository, run, item, 'Deleting commit', (segments) => dropCommit(segments, item.commit.sha));
     }),
   );
+}
+
+/** Asks which files stay in the commit and for the message of a new commit that takes the other files. */
+async function splitCommit(repository: StackRepository, run: Runner, item: CommitItem): Promise<void> {
+  const files = await repository.getFiles(item.commit.sha);
+  if (files.length < 2) {
+    vscode.window.showInformationMessage('Glab Stack: a commit needs at least two files to be split.');
+    return;
+  }
+  const moved = await pickFilesToMove(item, files);
+  if (!moved) {
+    return;
+  }
+  const shown = moved.slice(0, 3).map((file) => file.path).join(', ');
+  const message = await vscode.window.showInputBox({
+    title: 'Message of the New Commit',
+    prompt: `For ${shown}${moved.length > 3 ? ` and ${moved.length - 3} more` : ''}`,
+    value: item.commit.subject,
+    ignoreFocusOut: true,
+    validateInput: (value) => (value.trim() ? undefined : 'Enter a commit message.'),
+  });
+  if (!message) {
+    return;
+  }
+  const title = 'Splitting commit';
+  await runRewrite(repository, run, title, () =>
+    repository.splitCommit(item.parent.stack, item.commit.sha, moved, message.trim(), { title }),
+  );
+}
+
+/**
+ * Shows the commit's files with checkboxes, all checked. Returns the unchecked files, or undefined if
+ * cancelled. Stays open until at least one file is checked and one is not.
+ */
+function pickFilesToMove(item: CommitItem, files: FileChange[]): Promise<FileChange[] | undefined> {
+  return new Promise((resolve) => {
+    const picker = vscode.window.createQuickPick<vscode.QuickPickItem & { file: FileChange }>();
+    picker.title = `Split ${item.commit.shortSha} ${item.commit.subject}`;
+    picker.placeholder = 'Uncheck the files to move to a new commit';
+    picker.canSelectMany = true;
+    picker.ignoreFocusOut = true;
+    picker.items = files.map((file) => ({
+      label: file.path,
+      description: file.oldPath ? `${file.status} from ${file.oldPath}` : file.status,
+      file,
+    }));
+    picker.selectedItems = picker.items;
+    picker.onDidAccept(() => {
+      const kept = new Set(picker.selectedItems.map((selected) => selected.file));
+      if (kept.size === 0 || kept.size === files.length) {
+        vscode.window.showWarningMessage(
+          kept.size === 0
+            ? 'Glab Stack: keep at least one file checked.'
+            : 'Glab Stack: uncheck at least one file to move it to a new commit.',
+        );
+        return;
+      }
+      resolve(files.filter((file) => !kept.has(file)));
+      picker.hide();
+    });
+    picker.onDidHide(() => {
+      resolve(undefined); // no effect after an accept
+      picker.dispose();
+    });
+    picker.show();
+  });
 }
 
 /**

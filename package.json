@@ -146,6 +146,11 @@
         "title": "Switch to Stack",
         "category": "Glab Stack",
         "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "glabStack.splitCommit",
+        "title": "Split Commit...",
+        "category": "Glab Stack"
       }
     ],
     "menus": {
@@ -256,6 +261,11 @@
           "command": "glabStack.copyCommitId",
           "when": "view == glabStack.stacks && viewItem == commit",
           "group": "5_copy@1"
+        },
+        {
+          "command": "glabStack.splitCommit",
+          "when": "view == glabStack.stacks && viewItem == commit",
+          "group": "2_split@1"
         }
       ],
       "commandPalette": [
@@ -321,6 +331,10 @@
         },
         {
           "command": "glabStack.switchToStack",
+          "when": "false"
+        },
+        {
+          "command": "glabStack.splitCommit",
           "when": "false"
         }
       ]

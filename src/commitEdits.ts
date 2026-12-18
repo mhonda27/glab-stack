@@ -40,6 +40,12 @@ export function moveCommitToDiff(segments: DiffSegment[], sha: string, targetDif
   }
 }
 
+/** Puts other commits, oldest first, in the place of a commit. */
+export function replaceCommit(segments: DiffSegment[], sha: string, replacements: string[]): void {
+  const { segment, index } = locate(segments, sha);
+  segment.entries.splice(index, 1, ...replacements.map((r): TodoEntry => ({ action: 'pick', sha: r })));
+}
+
 export function dropCommit(segments: DiffSegment[], sha: string): void {
   take(segments, sha);
 }
