@@ -5,6 +5,10 @@
   "version": "0.0.1",
   "publisher": "glab-stack",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mhonda27/glab-stack.git"
+  },
   "engines": {
     "vscode": "^1.90.0"
   },
