@@ -1,4 +1,4 @@
-# Glab Stack
+# Glab Stacked Diffs
 
 A VS Code extension for working with GitLab [stacked diffs](https://docs.gitlab.com/user/project/merge_requests/stacked_diffs/) (`glab stack`). It shows your stacks as a tree in the Source Control panel, where you can reorder, split and clean up diffs and commits without writing `git rebase` commands by hand.
 
@@ -21,10 +21,10 @@ A VS Code extension for working with GitLab [stacked diffs](https://docs.gitlab.
 
 ## Installation
 
-Search for **Glab Stack** in the Extensions view of VS Code, or run:
+Search for **Glab Stacked Diffs** in the Extensions view of VS Code, or run:
 
 ```sh
-code --install-extension mhonda27.glab-stack
+code --install-extension mhonda27.glab-stacked-diffs
 ```
 
 To install from source instead:
@@ -32,10 +32,10 @@ To install from source instead:
 ```sh
 npm install
 npx @vscode/vsce package
-code --install-extension glab-stack-0.0.1.vsix
+code --install-extension glab-stacked-diffs-0.0.1.vsix
 ```
 
-Then open the Source Control panel.
+Then open the **Glab Stack** section in the Source Control panel.
 
 ## Getting started
 

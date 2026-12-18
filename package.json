@@ -1,6 +1,6 @@
 {
-  "name": "glab-stack",
-  "displayName": "Glab Stack",
+  "name": "glab-stacked-diffs",
+  "displayName": "Glab Stacked Diffs",
   "description": "Manage GitLab stacked diffs (glab stack) and related git rebase operations from the VS Code UI.",
   "version": "0.0.1",
   "publisher": "mhonda27",
