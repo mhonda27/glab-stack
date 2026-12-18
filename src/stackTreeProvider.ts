@@ -43,7 +43,8 @@ export class DiffItem extends vscode.TreeItem {
     super(diff.description || diff.branch, vscode.TreeItemCollapsibleState.Collapsed);
     const mrNumber = mergeRequestNumber(diff.mr);
     this.id = `diff:${stack.name}:${diff.sha}`;
-    this.contextValue = diff.mr ? 'diff.mr' : 'diff';
+    // Menu conditions in package.json depend on this: diff[.mr][.current]
+    this.contextValue = `diff${diff.mr ? '.mr' : ''}${isCheckedOut ? '.current' : ''}`;
     this.resourceUri = vscode.Uri.from({
       scheme: STACK_URI_SCHEME,
       path: `/${encodeURIComponent(stack.name)}/${encodeURIComponent(diff.sha)}`,

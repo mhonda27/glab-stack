@@ -3,6 +3,7 @@ import { git } from './git';
 import { getOutputChannel, glab } from './glab';
 import { StackRepository } from './stackRepository';
 import { StackItem, StackTreeProvider } from './stackTreeProvider';
+import { Stack } from './types';
 
 export interface RunOptions {
   /** Allow running while a rebase is in progress (only for continuing or aborting it). */
@@ -55,6 +56,17 @@ export function createRunner(provider: StackTreeProvider, repository: StackRepos
   return Object.assign(run, { isBusy: () => busy });
 }
 
+/**
+ * Checks out a branch of a stack and makes the stack the current one.
+ * The checkout comes first: if it fails, e.g. because of uncommitted changes, the current stack stays too.
+ */
+export async function checkoutInStack(repository: StackRepository, stack: Stack, branch: string): Promise<void> {
+  await git(repository.root, ['checkout', branch]);
+  if (!stack.isCurrent) {
+    await glab(repository.root, ['stack', 'switch', stack.name]);
+  }
+}
+
 /** Registers the commands shown in the "Glab Stack" view title bar. */
 export function registerCommands(
   context: vscode.ExtensionContext,
@@ -105,6 +117,16 @@ export function registerCommands(
         await glab(repository.root, ['stack', 'sync']);
         return 'Stack synced.';
       });
+    }),
+
+    vscode.commands.registerCommand('glabStack.switchToStack', async (item?: StackItem) => {
+      if (!(item instanceof StackItem)) {
+        return;
+      }
+      const { stack } = item;
+      // Work continues on the newest diff, or on the base branch while the stack has no diffs.
+      const branch = stack.diffs[stack.diffs.length - 1]?.branch ?? stack.baseBranch;
+      await run(`Switching to stack "${stack.name}"`, () => checkoutInStack(repository, stack, branch));
     }),
 
     vscode.commands.registerCommand('glabStack.changeBaseBranch', async (item?: StackItem) => {

@@ -134,6 +134,18 @@
         "title": "Expand All Diffs",
         "category": "Glab Stack",
         "icon": "$(expand-all)"
+      },
+      {
+        "command": "glabStack.switchToDiff",
+        "title": "Switch to Diff",
+        "category": "Glab Stack",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "glabStack.switchToStack",
+        "title": "Switch to Stack",
+        "category": "Glab Stack",
+        "icon": "$(arrow-swap)"
       }
     ],
     "menus": {
@@ -176,6 +188,11 @@
       ],
       "view/item/context": [
         {
+          "command": "glabStack.switchToStack",
+          "when": "view == glabStack.stacks && viewItem == stack",
+          "group": "inline@1"
+        },
+        {
           "command": "glabStack.changeBaseBranch",
           "when": "view == glabStack.stacks && viewItem =~ /^stack(\\.current)?$/",
           "group": "1_stack@1"
@@ -186,28 +203,33 @@
           "group": "9_delete@1"
         },
         {
+          "command": "glabStack.switchToDiff",
+          "when": "view == glabStack.stacks && viewItem =~ /^diff(\\.mr)?$/",
+          "group": "inline@1"
+        },
+        {
           "command": "glabStack.openMergeRequest",
-          "when": "view == glabStack.stacks && viewItem == diff.mr",
-          "group": "inline"
+          "when": "view == glabStack.stacks && viewItem =~ /^diff\\.mr/",
+          "group": "inline@2"
         },
         {
           "command": "glabStack.renameDiff",
-          "when": "view == glabStack.stacks && viewItem =~ /^diff(\\.mr)?$/",
+          "when": "view == glabStack.stacks && viewItem =~ /^diff/",
           "group": "1_edit@1"
         },
         {
           "command": "glabStack.splitDiffBefore",
-          "when": "view == glabStack.stacks && viewItem =~ /^diff(\\.mr)?$/",
+          "when": "view == glabStack.stacks && viewItem =~ /^diff/",
           "group": "2_split@1"
         },
         {
           "command": "glabStack.splitDiffAfter",
-          "when": "view == glabStack.stacks && viewItem =~ /^diff(\\.mr)?$/",
+          "when": "view == glabStack.stacks && viewItem =~ /^diff/",
           "group": "2_split@2"
         },
         {
           "command": "glabStack.deleteDiff",
-          "when": "view == glabStack.stacks && viewItem =~ /^diff(\\.mr)?$/",
+          "when": "view == glabStack.stacks && viewItem =~ /^diff/",
           "group": "9_delete@1"
         },
         {
@@ -292,6 +314,14 @@
         {
           "command": "glabStack.abortRewrite",
           "when": "glabStack.rewritePending"
+        },
+        {
+          "command": "glabStack.switchToDiff",
+          "when": "false"
+        },
+        {
+          "command": "glabStack.switchToStack",
+          "when": "false"
         }
       ]
     },

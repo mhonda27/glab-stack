@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { Runner } from './commands';
+import { checkoutInStack, Runner } from './commands';
 import { git } from './git';
 import { glab } from './glab';
 import { StackRepository } from './stackRepository';
@@ -9,13 +9,17 @@ import { Stack, StackRef } from './types';
 
 const TREE_MIME = 'application/vnd.code.tree.glabstack.stacks';
 
-/** Registers the diff context menu commands and the inline "open merge request" action. */
+/** Registers the diff context menu commands and the inline "switch to diff" and "open merge request" actions. */
 export function registerDiffCommands(
   context: vscode.ExtensionContext,
   repository: StackRepository,
   run: Runner,
 ): void {
   context.subscriptions.push(
+    vscode.commands.registerCommand('glabStack.switchToDiff', (item?: DiffItem) =>
+      item instanceof DiffItem ? switchToDiff(repository, run, item) : undefined,
+    ),
+
     vscode.commands.registerCommand('glabStack.openMergeRequest', async (item?: DiffItem) => {
       if (item instanceof DiffItem && item.diff.mr) {
         await vscode.env.openExternal(vscode.Uri.parse(item.diff.mr));
@@ -96,13 +100,15 @@ export function registerCheckoutOnCheck(
         provider.refresh();
         return;
       }
-      await run(`Moving to diff "${checked.diff.description}"`, async () => {
-        if (!checked.stack.isCurrent) {
-          await glab(repository.root, ['stack', 'switch', checked.stack.name]);
-        }
-        await git(repository.root, ['checkout', checked.diff.branch]);
-      });
+      await switchToDiff(repository, run, checked);
     }),
+  );
+}
+
+/** Checks out the diff's branch, switching the current stack first if the diff is in another one. */
+async function switchToDiff(repository: StackRepository, run: Runner, item: DiffItem): Promise<void> {
+  await run(`Switching to diff "${item.diff.description}"`, () =>
+    checkoutInStack(repository, item.stack, item.diff.branch),
   );
 }
 
